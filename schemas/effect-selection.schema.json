@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://music-video-generator.dev/schemas/effect-selection.schema.json",
+  "title": "Effect selections",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "scenes"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene_name", "effect_id", "parameters"],
+        "properties": {
+          "scene_name": {
+            "type": "string",
+            "pattern": "^scene-[0-9]{2,}$"
+          },
+          "effect_id": {
+            "oneOf": [
+              {"type": "null"},
+              {"type": "string", "minLength": 1}
+            ]
+          },
+          "parameters": {"type": "object"}
+        }
+      }
+    }
+  }
+}

@@ -1,17 +1,11 @@
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
-const sceneNames = [
-  'scene-01',
-  'scene-02',
-  'scene-03',
-  'scene-04',
-  'scene-05',
-  'scene-06',
-  'scene-07',
-  'scene-08',
-];
+const projectRoot = resolve(process.cwd(), '..');
+const sceneNames = JSON.parse(
+  readFileSync(resolve(projectRoot, 'scenes.json'), 'utf8')
+).scenes.map((scene) => scene.scene_name);
 
 const outputDir = resolve(process.cwd(), 'output', 'scene-previews');
 mkdirSync(outputDir, {recursive: true});

@@ -9,16 +9,27 @@
 克隆仓库后运行：
 
 ```bash
+npm run setup
 npm run create -- my-new-song
 ```
+
+`npm run setup` 会根据操作系统下载固定版本的 Pexels CLI 到
+`.tools/bin/pexels`，并校验 SHA-256。创建项目时也会自动执行这一步，
+所以通常直接运行 `npm run create` 即可。
 
 命令会创建：
 
 ```text
 my-new-song/
-├── config.json
+├── project.json
+├── scenes.json
+├── schemas/
+├── selections/
+│   ├── video.json
+│   └── effects.json
 ├── requirements.txt
 ├── tools/
+├── local-videos/
 ├── videos/
 └── remotion-studio/
     ├── public/videos -> ../../videos
@@ -44,7 +55,6 @@ npm run create -- my-new-song --no-install
 - Node.js 18+
 - Python 3
 - FFmpeg
-- Pexels CLI
 - `whisper-timestamped`
 - Whisper `small.en` 模型
 
@@ -52,10 +62,26 @@ npm run create -- my-new-song --no-install
 
 ```bash
 brew install ffmpeg
-npm install -g @pexels/cli
-pexels auth login <PEXELS_API_KEY>
+npm run setup
+npm run pexels -- auth login <PEXELS_API_KEY>
 python3 -m pip install -r templates/music-project/requirements.txt
 ```
+
+也可以只设置环境变量，不写入配置文件：
+
+```bash
+export PEXELS_TOKEN="<PEXELS_API_KEY>"
+```
+
+生成器按以下顺序寻找 Pexels CLI：
+
+1. `PEXELS_CLI_PATH`
+2. 仓库的 `.tools/bin/pexels`
+3. 系统 `PATH` 中的 `pexels`
+
+CLI 源码来自
+[agynio/pexels-cli](https://github.com/agynio/pexels-cli)，当前固定为
+`v0.1.1`。仓库不会提交二进制或 API Key。
 
 ## 生成 MV
 
@@ -71,14 +97,38 @@ lyrics.txt
 ```bash
 npm run lyrics:align
 npm run lyrics:sync
+npm run schema:validate
 npm run videos:select
 open ../video-selection.html
 npm run videos:apply
 npm run effects:select
 open ../effect-selection.html
+npm run effects:apply
 npm run preview:scenes
 npm run render
 ```
+
+网页通过 `file://` 打开时，将下载的 `video-selection.json` 或
+`effect-selection.json` 放在项目根目录，再运行对应的 `videos:apply`
+或 `effects:apply`。
+
+`npm run render` 会先执行最终 Schema 检查，未选视频或视频文件缺失时停止渲染。
+
+## 数据结构
+
+- `project.json`：歌曲、语言、素材 Provider 和渲染设置。
+- `scenes.json`：场景、搜索词和不同来源返回的候选视频。
+- `selections/video.json`：使用 `provider + candidate_id` 保存视频选择。
+- `selections/effects.json`：每个场景的特效与参数。
+- `schemas/`：上述文件的 JSON Schema。
+
+旧项目可以在 `remotion-studio/` 中运行：
+
+```bash
+npm run schema:migrate
+```
+
+Schema 设计与扩展说明见 [SCHEMA.md](./SCHEMA.md)。
 
 ## 仓库结构
 
@@ -103,6 +153,12 @@ music-video-generator/
 4. 下载选中素材并同步到 Remotion。
 5. 在本地 HTML 中选择每个场景的特效。
 6. 先渲染分场景预览，确认后再渲染完整 MV。
+
+## 参与贡献
+
+项目不仅可以扩展特效，也计划支持更多视频来源、歌词对齐器、场景规划器、字幕主题、音频分析器和完整 MV 模板。
+
+详细方向和实施顺序见 [开源贡献与扩展计划](./CONTRIBUTION_ROADMAP.md)。
 
 ## License
 

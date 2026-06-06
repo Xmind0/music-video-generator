@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://music-video-generator.dev/schemas/scenes.schema.json",
+  "title": "Music video scenes",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "scenes"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "scenes": {
+      "type": "array",
+      "items": {
+        "$ref": "https://music-video-generator.dev/schemas/scene.schema.json"
+      }
+    }
+  }
+}

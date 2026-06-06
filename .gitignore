@@ -14,6 +14,7 @@ PROJECT_PROGRESS.md
 
 # Dependencies and caches
 **/node_modules/
+.tools/
 **/.cache/
 **/.remotion/
 **/__pycache__/
@@ -29,6 +30,8 @@ PROJECT_PROGRESS.md
 
 # Downloaded source videos and generated previews
 **/videos/*.mp4
+**/local-videos/*
+!**/local-videos/.gitkeep
 **/effect-previews/
 **/output/
 **/temp/

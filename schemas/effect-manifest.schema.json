@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://music-video-generator.dev/schemas/effect-manifest.schema.json",
+  "title": "Effect manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "family",
+    "description",
+    "moods",
+    "intensity",
+    "audio_reactive",
+    "recommended_scenes",
+    "parameters"
+  ],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "name": {"type": "string", "minLength": 1},
+    "family": {"type": "string", "minLength": 1},
+    "description": {"type": "string", "minLength": 1},
+    "moods": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "intensity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "audio_reactive": {"type": "boolean"},
+    "recommended_scenes": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "default"],
+        "properties": {
+          "type": {"enum": ["number", "string", "boolean", "color"]},
+          "default": {},
+          "minimum": {"type": "number"},
+          "maximum": {"type": "number"},
+          "description": {"type": "string"}
+        }
+      }
+    }
+  }
+}

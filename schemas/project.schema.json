@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://music-video-generator.dev/schemas/project.schema.json",
+  "title": "Music video project",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "title", "language", "audio", "video_providers"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "project_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-_]*$"
+    },
+    "title": {"type": "string", "minLength": 1},
+    "language": {"type": "string", "minLength": 2},
+    "audio": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "lyrics_file", "lrc_file", "duration"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "lyrics_file": {"type": "string", "minLength": 1},
+        "lrc_file": {"type": "string", "minLength": 1},
+        "duration": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "number", "exclusiveMinimum": 0}
+          ]
+        }
+      }
+    },
+    "video_providers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "enabled", "priority", "options"],
+        "properties": {
+          "id": {"enum": ["pexels", "local"]},
+          "enabled": {"type": "boolean"},
+          "priority": {"type": "integer", "minimum": 0},
+          "options": {"type": "object"}
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height", "fps", "concurrency"],
+      "properties": {
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1},
+        "fps": {"type": "integer", "minimum": 1},
+        "concurrency": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

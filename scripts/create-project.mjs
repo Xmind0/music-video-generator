@@ -18,6 +18,7 @@ import {fileURLToPath} from 'node:url';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..');
 const templateRoot = path.join(repoRoot, 'templates', 'music-project');
+const schemaRoot = path.join(repoRoot, 'schemas');
 
 const args = process.argv.slice(2);
 const skipInstall = args.includes('--no-install');
@@ -38,6 +39,18 @@ const destination = path.resolve(repoRoot, projectArg);
 if (existsSync(destination)) {
   console.error(`目录已经存在: ${destination}`);
   process.exit(1);
+}
+
+const pexelsInstall = spawnSync(
+  process.execPath,
+  [path.join(scriptDir, 'install-pexels-cli.mjs')],
+  {cwd: repoRoot, stdio: 'inherit'}
+);
+if (pexelsInstall.status !== 0) {
+  console.error(
+    'Pexels CLI 安装失败。也可以设置 PEXELS_CLI_PATH 后重新创建项目。'
+  );
+  process.exit(pexelsInstall.status ?? 1);
 }
 
 const replacePlaceholders = (target) => {
@@ -67,6 +80,9 @@ cpSync(templateRoot, destination, {
   recursive: true,
   dereference: false,
   verbatimSymlinks: true,
+});
+cpSync(schemaRoot, path.join(destination, 'schemas'), {
+  recursive: true,
 });
 replacePlaceholders(destination);
 

@@ -5,7 +5,8 @@ import {spawnSync} from 'node:child_process';
 const projectRoot = resolve(process.cwd(), '..');
 const outputRoot = resolve(projectRoot, 'effect-previews');
 const selectionHtml = resolve(projectRoot, 'effect-selection.html');
-const configPath = resolve(projectRoot, 'config.json');
+const scenesPath = resolve(projectRoot, 'scenes.json');
+const effectSelectionPath = resolve(projectRoot, 'selections', 'effects.json');
 const scale = process.env.EFFECT_SELECT_SCALE ?? '0.34';
 const concurrency = process.env.EFFECT_SELECT_CONCURRENCY ?? '2';
 const forceRender = process.env.FORCE_EFFECT_PREVIEWS === '1';
@@ -67,12 +68,14 @@ const effects = [
   },
 ];
 
-if (!existsSync(configPath)) {
-  throw new Error(`Cannot find ${configPath}`);
+if (!existsSync(scenesPath)) {
+  throw new Error(`Cannot find ${scenesPath}`);
 }
 
-const config = JSON.parse(readFileSync(configPath, 'utf8'));
-const scenes = config.scenes ?? [];
+const scenes = JSON.parse(readFileSync(scenesPath, 'utf8')).scenes ?? [];
+const savedEffectSelection = existsSync(effectSelectionPath)
+  ? JSON.parse(readFileSync(effectSelectionPath, 'utf8'))
+  : null;
 mkdirSync(outputRoot, {recursive: true});
 
 const rows = [];
@@ -126,6 +129,10 @@ for (const scene of scenes) {
 const currentSelection = Object.fromEntries(
   scenes.map((scene) => [scene.scene_name, 'none'])
 );
+for (const item of savedEffectSelection?.scenes ?? []) {
+  currentSelection[item.scene_name] = item.effect_id ?? 'none';
+}
+const embeddedSelection = JSON.stringify(savedEffectSelection);
 
 const html = `<!doctype html>
 <html lang="en">
@@ -305,8 +312,8 @@ const html = `<!doctype html>
         const sceneRows = rows.filter((row) => row.scene.scene_name === scene.scene_name);
         const selected = currentSelection[scene.scene_name] ?? 'none';
         return `<section class="scene${sceneIndex === 0 ? ' is-active' : ''}" data-scene="${scene.scene_name}">
-      <p class="eyebrow">${scene.scene_name} · ${scene.timestamp}</p>
-      <h2>${scene.mood}</h2>
+      <p class="eyebrow">${scene.scene_name} · ${scene.start.toFixed(2)}-${scene.end.toFixed(2)}</p>
+      <h2>${scene.mood.join(', ')}</h2>
       <p class="lyrics">${scene.lyrics}</p>
       <p class="hint">Recommendation: leave quiet footage clean when it already works; use mostly ATO effects for coherence, with Glass Echo or Film Contact Sheet as occasional accents.</p>
       <div class="grid">
@@ -333,6 +340,7 @@ const html = `<!doctype html>
   <script>
     const status = document.getElementById('status');
     const storageKey = 'music-video-effect-selection:' + location.pathname;
+    const projectSelection = ${embeddedSelection};
     const sceneTabs = [...document.querySelectorAll('.scene-tab')];
     const scenes = [...document.querySelectorAll('.scene')];
 
@@ -358,12 +366,17 @@ const html = `<!doctype html>
 
     function collectSelection() {
       return {
+        schema_version: '1.0',
         generated_at: new Date().toISOString(),
         scenes: [...document.querySelectorAll('.scene')].map((scene) => {
           const sceneName = scene.dataset.scene;
           const checked = scene.querySelector(\`input[name="\${sceneName}"]:checked\`);
           const value = checked ? checked.value : 'none';
-          return {scene_name: sceneName, effect_id: value === 'none' ? null : value};
+          return {
+            scene_name: sceneName,
+            effect_id: value === 'none' ? null : value,
+            parameters: {}
+          };
         }),
       };
     }
@@ -415,6 +428,12 @@ const html = `<!doctype html>
           : '';
         if (hash && applySelection(JSON.parse(hash)) > 0) {
           status.textContent = 'Restored URL selection.';
+          return;
+        }
+      } catch {}
+      try {
+        if (projectSelection && applySelection(projectSelection) > 0) {
+          status.textContent = 'Restored project selection.';
           return;
         }
       } catch {}

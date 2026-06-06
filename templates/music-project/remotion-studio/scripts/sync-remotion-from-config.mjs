@@ -4,12 +4,16 @@ import {execFileSync} from 'node:child_process';
 
 const studioRoot = path.resolve(import.meta.dirname, '..');
 const projectRoot = path.resolve(studioRoot, '..');
-const configPath = path.join(projectRoot, 'config.json');
+const projectPath = path.join(projectRoot, 'project.json');
+const scenesPath = path.join(projectRoot, 'scenes.json');
+const videoSelectionPath = path.join(projectRoot, 'selections', 'video.json');
+const effectSelectionPath = path.join(projectRoot, 'selections', 'effects.json');
 const publicDir = path.join(studioRoot, 'public');
 const publicSong = path.join(publicDir, 'song.mp3');
 const publicDemo = path.join(publicDir, 'demo.mp3');
 const sourceSong = path.join(projectRoot, 'song.mp3');
 const sceneConfigPath = path.join(studioRoot, 'src', 'sceneConfig.ts');
+const effectConfigPath = path.join(studioRoot, 'src', 'effectSelection.ts');
 const musicVideoPath = path.join(studioRoot, 'src', 'MusicVideo.tsx');
 
 const formatNumber = (value) => {
@@ -44,14 +48,24 @@ const ffprobeDuration = (filePath) => {
   }
 };
 
-if (!fs.existsSync(configPath)) {
-  throw new Error(`Missing ${configPath}`);
+for (const requiredPath of [projectPath, scenesPath, videoSelectionPath]) {
+  if (!fs.existsSync(requiredPath)) {
+    throw new Error(`Missing ${requiredPath}`);
+  }
 }
 
-const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-const scenes = config.scenes ?? [];
+const project = JSON.parse(fs.readFileSync(projectPath, 'utf8'));
+const scenes = JSON.parse(fs.readFileSync(scenesPath, 'utf8')).scenes ?? [];
+const videoSelections =
+  JSON.parse(fs.readFileSync(videoSelectionPath, 'utf8')).scenes ?? [];
+const effectSelections = fs.existsSync(effectSelectionPath)
+  ? JSON.parse(fs.readFileSync(effectSelectionPath, 'utf8')).scenes ?? []
+  : [];
+const videosByScene = new Map(
+  videoSelections.map((selection) => [selection.scene_name, selection])
+);
 const songDuration = ffprobeDuration(sourceSong);
-const configuredDuration = Number(config.song_info?.duration ?? 0);
+const configuredDuration = Number(project.audio?.duration ?? 0);
 const totalDuration =
   songDuration ??
   (Number.isFinite(configuredDuration) && configuredDuration > 0 ? configuredDuration : 1);
@@ -90,14 +104,20 @@ const sceneLines = [
 ];
 
 for (const scene of scenes) {
-  const selected = scene.selected_video;
+  const selected = videosByScene.get(scene.scene_name);
   if (!selected?.file_path) {
     continue;
   }
 
   const videoFile = path.basename(selected.file_path);
   const videoPath = path.join(projectRoot, selected.file_path);
-  const sourceDuration = ffprobeDuration(videoPath) ?? selected.duration ?? scene.end - scene.start;
+  const candidate = scene.candidates?.find(
+    (item) =>
+      item.provider === selected.provider &&
+      String(item.id) === String(selected.candidate_id)
+  );
+  const sourceDuration =
+    ffprobeDuration(videoPath) ?? candidate?.duration ?? scene.end - scene.start;
 
   sceneLines.push('  {');
   sceneLines.push(`    id: ${Number(scene.id)},`);
@@ -112,6 +132,22 @@ for (const scene of scenes) {
 sceneLines.push('];', '');
 fs.writeFileSync(sceneConfigPath, sceneLines.join('\n'));
 
+const effectLines = [
+  "import type {VisualStyle} from './MusicPulse';",
+  '',
+  'export type SceneEffect = VisualStyle | null;',
+  '',
+  'export const sceneEffects: Record<string, SceneEffect> = {',
+];
+for (const selection of effectSelections) {
+  const value = selection.effect_id
+    ? `'${escapeTs(selection.effect_id)}'`
+    : 'null';
+  effectLines.push(`  '${escapeTs(selection.scene_name)}': ${value},`);
+}
+effectLines.push('};', '');
+fs.writeFileSync(effectConfigPath, effectLines.join('\n'));
+
 const musicVideo = fs.readFileSync(musicVideoPath, 'utf8');
 const updatedMusicVideo = musicVideo.replace(
   /const TOTAL_DURATION = [0-9.]+;/,
@@ -123,7 +159,7 @@ console.log(
   JSON.stringify(
     {
       sceneConfig: sceneConfigPath,
-      scenes: scenes.filter((scene) => scene.selected_video?.file_path).length,
+      scenes: videoSelections.filter((selection) => selection.file_path).length,
       duration: totalDuration,
       publicSong: fs.existsSync(publicSong),
       publicDemo: fs.existsSync(publicDemo),

@@ -10,15 +10,19 @@ builds do not expose a `videos download` subcommand.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import html as html_lib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 import webbrowser
+
+from providers import LocalVideoProvider, PexelsVideoProvider, VideoProvider
 
 
 STOPWORDS = {
@@ -214,7 +218,7 @@ def scene_times(blocks: list[list[str]], lrc_lines: list[LyricLine], duration: f
     return times
 
 
-def build_config(project: Path, config_path: Path, title: str | None) -> dict[str, Any]:
+def build_scenes(project: Path) -> list[dict[str, Any]]:
     lyrics_path = project / "lyrics.txt"
     lrc_path = project / "lyrics.lrc"
     audio_path = project / "song.mp3"
@@ -230,28 +234,15 @@ def build_config(project: Path, config_path: Path, title: str | None) -> dict[st
             {
                 "id": index,
                 "scene_name": f"scene-{index:02d}",
-                "timestamp": f"{format_time(start)}-{format_time(end)}",
                 "start": round(start, 2),
                 "end": round(end, 2),
                 "lyrics": text,
-                "mood": infer_mood(text),
-                "search_keywords": make_keywords(text),
+                "mood": [item.strip() for item in infer_mood(text).split(",")],
+                "search_queries": make_keywords(text),
                 "candidates": [],
-                "selected_video": None,
             }
         )
-    config = {
-        "song_info": {
-            "title": title or project.name,
-            "audio_path": "song.mp3",
-            "lrc_path": "lyrics.lrc" if lrc_path.exists() else None,
-            "duration": round(duration, 2) if duration else None,
-            "language": "en",
-        },
-        "scenes": scenes,
-    }
-    save_json(config_path, config)
-    return config
+    return scenes
 
 
 def infer_mood(text: str) -> str:
@@ -266,17 +257,35 @@ def infer_mood(text: str) -> str:
 
 
 def save_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def selected_index(scene: dict[str, Any]) -> int:
-    selected = scene.get("selected_video")
-    if not selected:
-        return 0
-    try:
-        return int(selected.get("candidate_index") or 0)
-    except (TypeError, ValueError):
-        return 0
+def timestamp_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def load_project_data(project: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    project_path = project / "project.json"
+    scenes_path = project / "scenes.json"
+    selection_path = project / "selections" / "video.json"
+    project_data = json.loads(project_path.read_text(encoding="utf-8"))
+    scenes_data = json.loads(scenes_path.read_text(encoding="utf-8"))
+    selection_data = json.loads(selection_path.read_text(encoding="utf-8"))
+    return project_data, scenes_data, selection_data
+
+
+def selection_key(selection: dict[str, Any] | None) -> str:
+    if not selection or not selection.get("provider") or not selection.get("candidate_id"):
+        return ""
+    return f"{selection['provider']}:{selection['candidate_id']}"
+
+
+def selected_key(scene_name: str, selection_data: dict[str, Any]) -> str:
+    for item in selection_data.get("scenes", []):
+        if item.get("scene_name") == scene_name:
+            return selection_key(item)
+    return ""
 
 
 def best_file(video: dict[str, Any]) -> dict[str, Any] | None:
@@ -317,114 +326,181 @@ def preview_file(video: dict[str, Any]) -> dict[str, Any] | None:
     return sorted(files, key=score, reverse=True)[0]
 
 
-def search_videos(keyword: str, limit: int) -> list[dict[str, Any]]:
-    raw = run(["pexels", "videos", "search", keyword, "--limit", str(limit), "--raw"])
-    data = json.loads(raw)
-    return data.get("videos", [])
+def configured_providers(project: Path, project_data: dict[str, Any]) -> list[VideoProvider]:
+    providers: list[VideoProvider] = []
+    provider_types = {
+        "pexels": PexelsVideoProvider,
+        "local": LocalVideoProvider,
+    }
+    configs = sorted(
+        project_data.get("video_providers", []),
+        key=lambda item: int(item.get("priority") or 0),
+    )
+    for config in configs:
+        if not config.get("enabled"):
+            continue
+        provider_type = provider_types.get(str(config.get("id")))
+        if provider_type:
+            providers.append(provider_type(project, config.get("options") or {}))
+    return providers
 
 
-def add_candidates(config: dict[str, Any], limit: int) -> None:
+def add_candidates(
+    scenes_data: dict[str, Any],
+    providers: list[VideoProvider],
+    limit: int,
+) -> None:
     global_seen_ids: set[str] = set()
-    for scene in config.get("scenes", []):
+    for scene in scenes_data.get("scenes", []):
         seen_ids: set[str] = set()
         candidates: list[dict[str, Any]] = []
-        keywords = scene.get("search_keywords", [])
+        keywords = scene.get("search_queries", [])
         per_keyword_cap = max(2, (limit + max(1, len(keywords)) - 1) // max(1, len(keywords)))
         for keyword in keywords:
             if len(candidates) >= limit:
                 break
             added_for_keyword = 0
-            for video in search_videos(keyword, max(limit, 15)):
-                video_id = str(video.get("id"))
-                if video_id in seen_ids or video_id in global_seen_ids:
-                    continue
-                file_info = best_file(video)
-                preview_info = preview_file(video)
-                if not file_info or not file_info.get("link"):
-                    continue
-                seen_ids.add(video_id)
-                global_seen_ids.add(video_id)
-                candidates.append(
-                    {
-                        "id": video_id,
-                        "url": video.get("url"),
-                        "image": video.get("image"),
-                        "description": video.get("url", "").rstrip("/").split("/")[-1].replace("-", " "),
-                        "duration": video.get("duration"),
-                        "width": video.get("width"),
-                        "height": video.get("height"),
-                        "quality": f"{file_info.get('quality')} {file_info.get('width')}x{file_info.get('height')}",
-                        "preview_quality": (
-                            f"{preview_info.get('quality')} {preview_info.get('width')}x{preview_info.get('height')}"
-                            if preview_info
-                            else None
-                        ),
-                        "preview_url": preview_info.get("link") if preview_info else file_info.get("link"),
-                        "download_url": file_info.get("link"),
-                    }
-                )
-                added_for_keyword += 1
-                if len(candidates) >= limit:
-                    break
-                if added_for_keyword >= per_keyword_cap:
+            per_provider_cap = max(
+                1,
+                (per_keyword_cap + len(providers) - 1) // len(providers),
+            )
+            for provider in providers:
+                added_for_provider = 0
+                for candidate in provider.search(keyword, max(limit, 15)):
+                    candidate_key = f"{candidate['provider']}:{candidate['id']}"
+                    if candidate_key in seen_ids or candidate_key in global_seen_ids:
+                        continue
+                    validation_errors = provider.validate(candidate)
+                    if validation_errors:
+                        continue
+                    seen_ids.add(candidate_key)
+                    global_seen_ids.add(candidate_key)
+                    candidates.append(candidate)
+                    added_for_keyword += 1
+                    added_for_provider += 1
+                    if (
+                        len(candidates) >= limit
+                        or added_for_keyword >= per_keyword_cap
+                        or added_for_provider >= per_provider_cap
+                    ):
+                        break
+                if len(candidates) >= limit or added_for_keyword >= per_keyword_cap:
                     break
         scene["candidates"] = candidates
-        current_index = selected_index(scene)
-        if current_index < 1 or current_index > len(candidates):
-            scene["selected_video"] = None
 
 
-def apply_selection(config: dict[str, Any], selection_path: Path) -> int:
+def apply_selection(
+    scenes_data: dict[str, Any],
+    selection_data: dict[str, Any],
+    selection_path: Path,
+) -> int:
     selection = json.loads(selection_path.read_text(encoding="utf-8"))
     selected_by_scene = {
-        item.get("scene_name"): item.get("candidate_index")
+        item.get("scene_name"): item
         for item in selection.get("scenes", [])
     }
     updated = 0
-    for scene in config.get("scenes", []):
+    output = []
+    for scene in scenes_data.get("scenes", []):
         scene_name = scene.get("scene_name")
         if scene_name not in selected_by_scene:
+            existing = next(
+                (item for item in selection_data.get("scenes", []) if item.get("scene_name") == scene_name),
+                None,
+            )
+            if existing:
+                output.append(existing)
             continue
         candidates = scene.get("candidates") or []
-        try:
-            index = int(selected_by_scene[scene_name] or 0)
-        except (TypeError, ValueError):
-            index = 0
-        if index <= 0:
-            scene["selected_video"] = None
+        requested = selected_by_scene[scene_name]
+        provider = requested.get("provider")
+        candidate_id = requested.get("candidate_id")
+        if not provider or not candidate_id:
+            output.append(
+                {
+                    "scene_name": scene_name,
+                    "provider": None,
+                    "candidate_id": None,
+                    "file_path": None,
+                }
+            )
             updated += 1
             continue
-        if index > len(candidates):
-            raise ValueError(f"{scene_name} selected candidate {index}, but only {len(candidates)} candidates exist")
-        candidate = candidates[index - 1]
-        scene["selected_video"] = {
-            "candidate_index": index,
-            "video_id": candidate["id"],
-            "file_path": f"videos/{scene_name}-candidate-{index:02d}.mp4",
-            "description": candidate["description"],
-            "duration": candidate["duration"],
-            "quality": candidate["quality"],
-        }
+        candidate = next(
+            (
+                item
+                for item in candidates
+                if item.get("provider") == provider and str(item.get("id")) == str(candidate_id)
+            ),
+            None,
+        )
+        if not candidate:
+            raise ValueError(f"{scene_name} cannot find candidate {provider}:{candidate_id}")
+        output.append(
+            {
+                "scene_name": scene_name,
+                "provider": provider,
+                "candidate_id": str(candidate_id),
+                "file_path": f"videos/{scene_name}-{provider}-{candidate_id}.mp4",
+            }
+        )
         updated += 1
+    selection_data["schema_version"] = "1.0"
+    selection_data["generated_at"] = timestamp_now()
+    selection_data["scenes"] = output
     return updated
 
 
-def candidate_card(scene: dict[str, Any], candidate: dict[str, Any], index: int, checked_index: int) -> str:
+def reconcile_selections(
+    scenes_data: dict[str, Any],
+    selection_data: dict[str, Any],
+) -> None:
+    scenes_by_name = {
+        scene.get("scene_name"): scene
+        for scene in scenes_data.get("scenes", [])
+    }
+    reconciled = []
+    for selection in selection_data.get("scenes", []):
+        scene = scenes_by_name.get(selection.get("scene_name"))
+        candidate_exists = scene and any(
+            item.get("provider") == selection.get("provider")
+            and str(item.get("id")) == str(selection.get("candidate_id"))
+            for item in scene.get("candidates", [])
+        )
+        if candidate_exists or not selection.get("candidate_id"):
+            reconciled.append(selection)
+        else:
+            reconciled.append(
+                {
+                    "scene_name": selection.get("scene_name"),
+                    "provider": None,
+                    "candidate_id": None,
+                    "file_path": None,
+                }
+            )
+    selection_data["scenes"] = reconciled
+
+
+def candidate_card(scene: dict[str, Any], candidate: dict[str, Any], checked_key: str) -> str:
     scene_name = html_lib.escape(str(scene.get("scene_name") or "scene"))
     candidate_id = html_lib.escape(str(candidate.get("id") or ""))
-    radio_id = f"{scene_name}-candidate-{index}"
-    checked = " checked" if checked_index == index else ""
-    image = html_lib.escape(str(candidate.get("image") or ""))
+    provider = html_lib.escape(str(candidate.get("provider") or ""))
+    candidate_key = f"{provider}:{candidate_id}"
+    radio_id = f"{scene_name}-{provider}-{candidate_id}"
+    checked = " checked" if checked_key == candidate_key else ""
+    image = html_lib.escape(str(candidate.get("thumbnail_url") or ""))
     video_src = html_lib.escape(str(candidate.get("preview_url") or candidate.get("download_url") or ""))
-    pexels_url = html_lib.escape(str(candidate.get("url") or "#"))
-    description = html_lib.escape(str(candidate.get("description") or "Untitled video"))
+    source_url = html_lib.escape(str(candidate.get("source_url") or "#"))
+    description = html_lib.escape(str(candidate.get("title") or "Untitled video"))
     duration = html_lib.escape(str(candidate.get("duration") or "?"))
     quality = html_lib.escape(str(candidate.get("quality") or "unknown"))
     preview_quality = html_lib.escape(str(candidate.get("preview_quality") or "preview"))
     dimensions = html_lib.escape(f"{candidate.get('width') or '?'}x{candidate.get('height') or '?'}")
+    author = html_lib.escape(str(candidate.get("author") or "unknown"))
+    license_name = html_lib.escape(str(candidate.get("license") or "unknown"))
     return f"""
           <label class="candidate" for="{radio_id}">
-            <input id="{radio_id}" type="radio" name="{scene_name}" value="{index}"{checked} />
+            <input id="{radio_id}" type="radio" name="{scene_name}" value="{candidate_key}" data-provider="{provider}" data-candidate-id="{candidate_id}"{checked} />
             <div class="select-mark">
               <span></span>
               <strong>Selected</strong>
@@ -436,40 +512,45 @@ def candidate_card(scene: dict[str, Any], candidate: dict[str, Any], index: int,
             </div>
             <div class="candidate-body">
               <div class="candidate-title">{description}</div>
-              <div class="meta">#{candidate_id} · {duration}s · preview {preview_quality} · download {quality} · source {dimensions}</div>
-              <a href="{pexels_url}" target="_blank" rel="noreferrer">Open on Pexels</a>
+              <div class="meta">{provider} · #{candidate_id} · {duration}s · {preview_quality} · {quality} · {dimensions}</div>
+              <div class="meta">{author} · {license_name}</div>
+              <a href="{source_url}" target="_blank" rel="noreferrer">Open source</a>
             </div>
           </label>
     """
 
 
-def write_selection_html(project: Path, config: dict[str, Any], output_path: Path) -> Path:
-    saved_selection: dict[str, int] = {}
-    saved_selection_payload: dict[str, Any] | None = None
-    selection_path = project / "video-selection.json"
-    if selection_path.exists():
-        try:
-            selection = json.loads(selection_path.read_text(encoding="utf-8"))
-            saved_selection_payload = selection
-            saved_selection = {
-                str(item.get("scene_name")): int(item.get("candidate_index") or 0)
-                for item in selection.get("scenes", [])
-            }
-        except Exception:
-            saved_selection = {}
+def write_selection_html(
+    project: Path,
+    project_data: dict[str, Any],
+    scenes_data: dict[str, Any],
+    selection_data: dict[str, Any],
+    output_path: Path,
+) -> Path:
+    saved_selection = {
+        str(item.get("scene_name")): selection_key(item)
+        for item in selection_data.get("scenes", [])
+    }
+    saved_selection_payload = selection_data
 
     scenes_html = []
-    for scene in config.get("scenes", []):
+    for scene in scenes_data.get("scenes", []):
         scene_name = html_lib.escape(str(scene.get("scene_name") or "scene"))
-        timestamp = html_lib.escape(str(scene.get("timestamp") or ""))
-        mood = html_lib.escape(str(scene.get("mood") or ""))
+        timestamp = html_lib.escape(f"{format_time(float(scene.get('start') or 0))}-{format_time(float(scene.get('end') or 0))}")
+        mood = html_lib.escape(", ".join(scene.get("mood") or []))
         lyrics = html_lib.escape(str(scene.get("lyrics") or ""))
-        keywords = html_lib.escape(", ".join(scene.get("search_keywords") or []))
-        checked_index = saved_selection.get(str(scene.get("scene_name") or "scene"), selected_index(scene))
-        skip_checked = " checked" if checked_index == 0 else ""
+        keywords = html_lib.escape(", ".join(scene.get("search_queries") or []))
+        checked_key = saved_selection.get(str(scene.get("scene_name") or "scene"), "")
+        available_keys = {
+            f"{candidate.get('provider')}:{candidate.get('id')}"
+            for candidate in scene.get("candidates") or []
+        }
+        if checked_key not in available_keys:
+            checked_key = ""
+        skip_checked = " checked" if not checked_key else ""
         cards = "\n".join(
-            candidate_card(scene, candidate, index, checked_index)
-            for index, candidate in enumerate(scene.get("candidates") or [], start=1)
+            candidate_card(scene, candidate, checked_key)
+            for candidate in scene.get("candidates") or []
         )
         scenes_html.append(
             f"""
@@ -483,7 +564,7 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
         <p class="lyrics">{lyrics}</p>
         <p class="keywords">{keywords}</p>
         <label class="skip">
-          <input type="radio" name="{scene_name}" value="0"{skip_checked} />
+          <input type="radio" name="{scene_name}" value="" data-provider="" data-candidate-id=""{skip_checked} />
           Skip this scene
         </label>
         <div class="grid">
@@ -493,14 +574,14 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
         """
         )
 
-    title = html_lib.escape(str(config.get("song_info", {}).get("title") or project.name))
+    title = html_lib.escape(str(project_data.get("title") or project.name))
     project_selection_json = json.dumps(saved_selection_payload or None, ensure_ascii=False)
     html = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Pexels video selection - {title}</title>
+  <title>Video selection - {title}</title>
   <style>
     :root {{
       color-scheme: dark;
@@ -750,7 +831,7 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
 <body>
   <div class="topbar">
     <div>
-      <h1>Pexels video selection - {title}</h1>
+      <h1>Video selection - {title}</h1>
       <p>Choose one candidate per scene. Low-res previews load and play one by one.</p>
     </div>
     <div class="actions">
@@ -774,10 +855,13 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
         const checked = scene.querySelector(`input[name="${{sceneName}}"]:checked`);
         return {{
           scene_name: sceneName,
-          candidate_index: checked ? Number(checked.value) : 0
+          provider: checked?.dataset.provider || null,
+          candidate_id: checked?.dataset.candidateId || null,
+          file_path: null
         }};
       }});
       return {{
+        schema_version: '1.0',
         generated_at: new Date().toISOString(),
         scenes
       }};
@@ -825,8 +909,11 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
       let restored = 0;
       selection.scenes.forEach((item) => {{
         const sceneName = item.scene_name;
-        const candidateIndex = Number(item.candidate_index || 0);
-        const input = document.querySelector(`input[name="${{sceneName}}"][value="${{candidateIndex}}"]`);
+        const candidateKey = item.provider && item.candidate_id
+          ? `${{item.provider}}:${{item.candidate_id}}`
+          : '';
+        const input = [...document.querySelectorAll(`input[name="${{sceneName}}"]`)]
+          .find((entry) => entry.value === candidateKey);
         if (input) {{
           input.checked = true;
           restored += 1;
@@ -989,7 +1076,7 @@ def write_selection_html(project: Path, config: dict[str, Any], output_path: Pat
 
 
 def serve_selection(project: Path, html_path: Path, port: int, open_browser: bool) -> None:
-    selection_path = project / "video-selection.json"
+    selection_path = project / "selections" / "video.json"
 
     class SelectionHandler(SimpleHTTPRequestHandler):
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -1003,8 +1090,9 @@ def serve_selection(project: Path, html_path: Path, port: int, open_browser: boo
                 length = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(length)
                 data = json.loads(body.decode("utf-8"))
-                if not isinstance(data.get("scenes"), list):
+                if data.get("schema_version") != "1.0" or not isinstance(data.get("scenes"), list):
                     raise ValueError("Missing scenes array")
+                selection_path.parent.mkdir(parents=True, exist_ok=True)
                 selection_path.write_text(
                     json.dumps(data, indent=2, ensure_ascii=False) + "\n",
                     encoding="utf-8",
@@ -1036,39 +1124,58 @@ def serve_selection(project: Path, html_path: Path, port: int, open_browser: boo
         server.server_close()
 
 
-def download_selected(project: Path, config: dict[str, Any]) -> int:
+def download_selected(
+    project: Path,
+    scenes_data: dict[str, Any],
+    selection_data: dict[str, Any],
+) -> int:
     videos_dir = project / "videos"
     videos_dir.mkdir(parents=True, exist_ok=True)
     downloaded = 0
-    for scene in config.get("scenes", []):
-        selected = scene.get("selected_video")
-        candidates = scene.get("candidates") or []
-        if not selected or not candidates:
+    scenes_by_name = {
+        scene.get("scene_name"): scene
+        for scene in scenes_data.get("scenes", [])
+    }
+    for selected in selection_data.get("scenes", []):
+        if not selected.get("candidate_id") or not selected.get("file_path"):
             continue
-        index = int(selected.get("candidate_index") or 1) - 1
-        if index < 0 or index >= len(candidates):
+        scene = scenes_by_name.get(selected.get("scene_name"))
+        if not scene:
             continue
-        candidate = candidates[index]
+        candidate = next(
+            (
+                item
+                for item in scene.get("candidates", [])
+                if item.get("provider") == selected.get("provider")
+                and str(item.get("id")) == str(selected.get("candidate_id"))
+            ),
+            None,
+        )
+        if not candidate:
+            continue
         output = project / selected["file_path"]
         output.parent.mkdir(parents=True, exist_ok=True)
         if output.exists() and output.stat().st_size > 1024:
             downloaded += 1
             continue
-        run([
-            "curl",
-            "-L",
-            "--fail",
-            "--retry",
-            "6",
-            "--retry-delay",
-            "2",
-            "--retry-all-errors",
-            "--connect-timeout",
-            "20",
-            "-o",
-            str(output),
-            candidate["download_url"],
-        ])
+        if candidate.get("provider") == "local":
+            shutil.copy2(Path(candidate["download_url"]), output)
+        else:
+            run([
+                "curl",
+                "-L",
+                "--fail",
+                "--retry",
+                "6",
+                "--retry-delay",
+                "2",
+                "--retry-all-errors",
+                "--connect-timeout",
+                "20",
+                "-o",
+                str(output),
+                candidate["download_url"],
+            ])
         downloaded += 1
     return downloaded
 
@@ -1094,67 +1201,92 @@ def copy_to_remotion_public(project: Path) -> int:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default=".", help="Project folder containing song.mp3 and lyrics.txt")
-    parser.add_argument("--config", default="config.json")
-    parser.add_argument("--title")
     parser.add_argument("--candidates", type=int, default=8)
     parser.add_argument("--download", choices=["none", "selected"], default="selected")
     parser.add_argument("--sync-remotion", action="store_true")
     parser.add_argument(
         "--refresh-candidates",
         action="store_true",
-        help="Search Pexels again even when config.json already has candidates",
+        help="Search enabled providers again even when scenes.json already has candidates",
     )
     parser.add_argument(
         "--selection-html",
-        help="Write a local HTML page for choosing Pexels candidates",
+        help="Write a local HTML page for choosing video candidates",
     )
     parser.add_argument(
         "--apply-selection",
-        help="Apply a video-selection.json exported from the HTML chooser",
+        help="Apply a video selection JSON exported from the HTML chooser",
     )
     parser.add_argument(
         "--serve-selection",
         nargs="?",
         const="8765",
-        help="Serve the selection HTML locally and save choices back to video-selection.json",
+        help="Serve the selection HTML locally and save choices back to selections/video.json",
     )
     parser.add_argument("--no-open", action="store_true", help="Do not open the local selection page in a browser")
     args = parser.parse_args()
 
     project = Path(args.project).expanduser().resolve()
-    config_path = project / args.config
     if not (project / "lyrics.txt").exists():
         raise SystemExit(f"Missing {project / 'lyrics.txt'}")
-    if config_path.exists():
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        if not config.get("scenes"):
-            config = build_config(project, config_path, args.title)
-    else:
-        config = build_config(project, config_path, args.title)
+    project_data, scenes_data, selection_data = load_project_data(project)
+    if not scenes_data.get("scenes"):
+        scenes_data["scenes"] = build_scenes(project)
+        duration = get_audio_duration(project / project_data["audio"]["file"])
+        project_data["audio"]["duration"] = round(duration, 2) if duration else None
 
-    needs_candidates = any(not scene.get("candidates") for scene in config.get("scenes", []))
+    providers = configured_providers(project, project_data)
+    if not providers:
+        raise SystemExit("No enabled video providers in project.json")
+
+    needs_candidates = any(not scene.get("candidates") for scene in scenes_data.get("scenes", []))
     if args.refresh_candidates or needs_candidates:
-        add_candidates(config, args.candidates)
+        add_candidates(scenes_data, providers, args.candidates)
+        reconcile_selections(scenes_data, selection_data)
     selection_updates = 0
     if args.apply_selection:
-        selection_updates = apply_selection(config, project / args.apply_selection)
-    save_json(config_path, config)
+        requested_selection = (
+            project / "video-selection.json"
+            if args.apply_selection == "auto" and (project / "video-selection.json").exists()
+            else project / "selections" / "video.json"
+            if args.apply_selection == "auto"
+            else project / args.apply_selection
+        )
+        selection_updates = apply_selection(
+            scenes_data,
+            selection_data,
+            requested_selection,
+        )
+    save_json(project / "project.json", project_data)
+    save_json(project / "scenes.json", scenes_data)
+    save_json(project / "selections" / "video.json", selection_data)
     selection_html = None
     selection_html_name = args.selection_html
     if args.serve_selection and not selection_html_name:
         selection_html_name = "video-selection.html"
     if selection_html_name:
-        selection_html = write_selection_html(project, config, project / selection_html_name)
+        selection_html = write_selection_html(
+            project,
+            project_data,
+            scenes_data,
+            selection_data,
+            project / selection_html_name,
+        )
     if args.serve_selection:
         serve_selection(project, selection_html or (project / "video-selection.html"), int(args.serve_selection), not args.no_open)
         return
-    downloaded = download_selected(project, config) if args.download == "selected" else 0
+    downloaded = (
+        download_selected(project, scenes_data, selection_data)
+        if args.download == "selected"
+        else 0
+    )
     copied = copy_to_remotion_public(project) if args.sync_remotion else 0
     print(
         json.dumps(
             {
-                "config": str(config_path),
-                "scenes": len(config.get("scenes", [])),
+                "project": str(project / "project.json"),
+                "scenes_file": str(project / "scenes.json"),
+                "scenes": len(scenes_data.get("scenes", [])),
                 "selection_updates": selection_updates,
                 "selection_html": str(selection_html) if selection_html else None,
                 "downloaded_or_present": downloaded,

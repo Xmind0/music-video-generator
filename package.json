@@ -4,6 +4,8 @@
   "private": true,
   "description": "Create self-contained Remotion music video projects.",
   "scripts": {
+    "setup": "node scripts/install-pexels-cli.mjs",
+    "pexels": "node scripts/run-pexels-cli.mjs",
     "create": "node scripts/create-project.mjs"
   },
   "license": "MIT"
