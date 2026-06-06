@@ -1,0 +1,38 @@
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Locally generated music projects
+my-*/
+projects/
+PROJECT_PROGRESS.md
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and caches
+**/node_modules/
+**/.cache/
+**/.remotion/
+**/__pycache__/
+**/*.pyc
+
+# Private song assets
+**/song.mp3
+**/demo.mp3
+**/lyrics.txt
+**/lyrics.lrc
+**/asr-transcript.txt
+**/asr-transcript.lrc
+
+# Downloaded source videos and generated previews
+**/videos/*.mp4
+**/effect-previews/
+**/output/
+**/temp/
+
+# Generated local selection pages
+**/video-selection.html
+**/effect-selection.html

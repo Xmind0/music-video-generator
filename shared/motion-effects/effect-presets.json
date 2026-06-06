@@ -1,0 +1,44 @@
+[
+  {
+    "id": "minimal-bars",
+    "name": "Minimal Bars",
+    "family": "music",
+    "mood": "clean, quiet, direct",
+    "bestFor": "simple lyric-first renders"
+  },
+  {
+    "id": "neon-orbit",
+    "name": "Neon Orbit",
+    "family": "music",
+    "mood": "polished, electronic, centered",
+    "bestFor": "chorus moments and stronger hooks"
+  },
+  {
+    "id": "kinetic-grid",
+    "name": "Kinetic Grid",
+    "family": "music",
+    "mood": "technical, cyber, busy",
+    "bestFor": "more energetic sections"
+  },
+  {
+    "id": "aurora-wave",
+    "name": "Aurora Wave",
+    "family": "music",
+    "mood": "soft, premium, floating",
+    "bestFor": "ambient bridges and slow emotional parts"
+  },
+  {
+    "id": "film-contact-sheet",
+    "name": "Film Contact Sheet",
+    "family": "texture",
+    "mood": "analog, still, tactile",
+    "bestFor": "soft nostalgic scenes"
+  },
+  {
+    "id": "glass-echo",
+    "name": "Glass Echo",
+    "family": "music",
+    "mood": "transparent, smooth, modern",
+    "bestFor": "subtle music response without sci-fi energy"
+  }
+]

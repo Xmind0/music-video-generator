@@ -1,0 +1,40 @@
+{
+  "name": "__PROJECT_NAME__-remotion-studio",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts music-video output/music-video.mp4 --concurrency=2",
+    "preview:render": "remotion render src/index.ts music-video-preview output/music-video-preview.mp4 --concurrency=2",
+    "preview:scenes": "node scripts/render-scene-clip-previews.mjs",
+    "still": "remotion still src/index.ts music-video output/preview.png --frame=90",
+    "render:effect-demos": "node scripts/render-effect-demos.mjs",
+    "render:ato-demos": "node scripts/render-ato-demos.mjs",
+    "assets:sync": "node scripts/sync-remotion-from-config.mjs",
+    "effects:select": "node scripts/sync-remotion-from-config.mjs && node scripts/render-scene-effect-selection.mjs",
+    "videos:select": "cd .. && python tools/prepare_pexels_videos.py --project . --candidates 8 --download none --selection-html video-selection.html",
+    "videos:choose": "cd .. && python tools/prepare_pexels_videos.py --project . --candidates 8 --download none --selection-html video-selection.html --serve-selection 8765",
+    "videos:apply": "cd .. && python tools/prepare_pexels_videos.py --project . --candidates 8 --apply-selection video-selection.json --download selected --sync-remotion && node remotion-studio/scripts/sync-remotion-from-config.mjs",
+    "lyrics:align": "cd .. && HF_ENDPOINT=https://hf-mirror.com python tools/align_lyrics.py --audio song.mp3 --lyrics lyrics.txt --output lyrics.lrc --model small.en --language en --config config.json --allow-estimate",
+    "lyrics:sync": "node scripts/lrc-to-generated-lyrics.mjs && node scripts/sync-remotion-from-config.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@remotion/cli": "^4.0.470",
+    "@remotion/media-utils": "^4.0.470",
+    "@remotion/player": "^4.0.470",
+    "react": "^19.2.6",
+    "react-dom": "^19.2.6",
+    "remotion": "^4.0.470"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "@types/react": "^19.2.15",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "^6.0.3"
+  }
+}

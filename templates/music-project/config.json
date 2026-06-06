@@ -1,0 +1,10 @@
+{
+  "song_info": {
+    "title": "__PROJECT_NAME__",
+    "audio_path": "song.mp3",
+    "lrc_path": "lyrics.lrc",
+    "duration": 0,
+    "language": "en"
+  },
+  "scenes": []
+}

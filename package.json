@@ -1,0 +1,10 @@
+{
+  "name": "music-video-generator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Create self-contained Remotion music video projects.",
+  "scripts": {
+    "create": "node scripts/create-project.mjs"
+  },
+  "license": "MIT"
+}

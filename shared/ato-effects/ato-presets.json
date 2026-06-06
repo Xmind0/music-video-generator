@@ -1,0 +1,51 @@
+[
+  {
+    "id": "ato-chill",
+    "name": "ATO Chill Track",
+    "mood": "calm, tracked, editorial",
+    "use": "main quiet ATO look with planar polygon and small metadata"
+  },
+  {
+    "id": "ato-soft-panels",
+    "name": "ATO Soft Panels",
+    "mood": "quiet UI, floating panels",
+    "use": "daily vlog labels and soft editorial overlays"
+  },
+  {
+    "id": "ato-map-lines",
+    "name": "ATO Map Lines",
+    "mood": "slow route, observational",
+    "use": "travel, walking, place-based clips"
+  },
+  {
+    "id": "ato-object-labels",
+    "name": "ATO Object Labels",
+    "mood": "observational, attached, small",
+    "use": "callouts around real objects without covering the subtitle"
+  },
+  {
+    "id": "ato-frame-notes",
+    "name": "ATO Frame Notes",
+    "mood": "viewfinder, composed, still",
+    "use": "quiet frame marks and camera-note overlays"
+  },
+  {
+    "id": "ato-diary-card",
+    "name": "ATO Diary Card",
+    "mood": "personal, soft, paper",
+    "use": "daily vlog memory cards and calm lyric fragments"
+  },
+  {
+    "id": "ato-window-track",
+    "name": "ATO Window Track",
+    "mood": "planar, architectural, subtle",
+    "use": "window, wall, floor, table, and surface tracking"
+  },
+  {
+    "id": "ato-receipt-route",
+    "name": "ATO Receipt Route",
+    "mood": "paper, travel, understated",
+    "use": "route receipts and small daily metadata"
+  }
+]
+
